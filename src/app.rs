@@ -959,6 +959,56 @@ impl App {
                     None => Task::none(),
                 }
             }
+            Message::SaveActiveAs => match self.tabs.active_id() {
+                Some(id) => self.update(Message::SaveTabAs(id)),
+                None => Task::none(),
+            },
+            Message::SaveTabAs(id) => {
+                let Some(tab) = self.tabs.get(id) else { return Task::none() };
+                if !matches!(tab.doc, Doc::Text(_)) {
+                    self.notice = Some("Save As works on text files only".into());
+                    return Task::none();
+                }
+                let Some(path) = tab.path.clone() else {
+                    // Not on disk yet: the first save asks for a name already.
+                    return self.update(Message::SaveTab { id, then_close: false, force: false });
+                };
+                let suggested = display_name(&path);
+                let dir = path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .filter(|d| fsx::is_dir(d) == Some(true))
+                    .or_else(|| self.dialog_dir());
+                Task::perform(
+                    async move {
+                        with_dir(rfd::AsyncFileDialog::new().set_title("Save As").set_file_name(&suggested), dir)
+                            .save_file()
+                            .await
+                            .map(|h| h.path().to_path_buf())
+                    },
+                    move |path| Message::SaveAsPicked { id, path },
+                )
+            }
+            Message::SaveAsPicked { id, path } => {
+                self.remember_dir(path.as_ref());
+                let (Some(path), Some(tab)) = (path, self.tabs.get(id)) else {
+                    return Task::none(); // dialog cancelled
+                };
+                if tab.path.as_deref() == Some(path.as_path()) {
+                    // The same name: an ordinary save (which still asks before it overwrites
+                    // a file that changed on disk meanwhile).
+                    return self.update(Message::SaveTab { id, then_close: false, force: false });
+                }
+                if self.tabs.by_path(&path).is_some() {
+                    // Two tabs on one file would fight over it.
+                    self.notice = Some(format!("{} is open in another tab - close that tab first", display_name(&path)));
+                    return Task::none();
+                }
+                match self.text_to_save(id, &path) {
+                    Some((text, version)) => self.write(id, path, text, version, false),
+                    None => Task::none(),
+                }
+            }
             Message::Saved { id, path, version, then_close, result } => {
                 if let Some(Doc::Text(doc)) = self.tabs.get_mut(id).map(|t| &mut t.doc) {
                     doc.saving = false;
@@ -1960,6 +2010,7 @@ impl App {
                 Entry::item("Add Folder to Workspace...", "Ctrl+Shift+O", Message::PickFolder),
                 Entry::Sep,
                 Entry::item("Save", "Ctrl+S", Message::SaveActive).when(any_tab),
+                Entry::item("Save As...", "Ctrl+Shift+S", Message::SaveActiveAs).when(text_tab),
                 Entry::item("Reload from Disk", "", Message::ReloadActive).when(any_tab),
                 Entry::Sep,
                 Entry::item("Close Tab", "Ctrl+W", Message::CloseActive).when(any_tab),
@@ -3076,6 +3127,7 @@ fn command_message(cmd: Command) -> Message {
         Command::FoldLevel(n) => Message::EditAction(Action::FoldLevel(n)),
         Command::NewFile => Message::NewFile,
         Command::Save => Message::SaveActive,
+        Command::SaveAs => Message::SaveActiveAs,
         Command::CloseTab => Message::CloseActive,
         Command::OpenFile => Message::PickFiles,
         Command::AddFolder => Message::PickFolder,
@@ -3286,6 +3338,7 @@ pub fn shortcut(
         ('-' | '_', _) => Some(Message::ChangeFontSize(-1)),
         ('0', false) => Some(Message::ResetFontSize),
         ('s', false) => Some(Message::SaveActive),
+        ('s', true) => Some(Message::SaveActiveAs),
         ('w', false) => Some(Message::CloseActive),
         ('n', false) => Some(Message::NewFile),
         ('q', false) => Some(Message::Quit),

@@ -496,6 +496,7 @@ mod tests {
         assert!(matches!(t("g", Area::Ascii), Some(HexAction::Byte(b'g'))));
         assert!(t("\u{11f}", Area::Ascii).is_none(), "non-ASCII cannot be one byte");
         assert!(translate_key(&k("s"), &k("s"), p, keyboard::Modifiers::COMMAND, Some("s"), Area::Hex).is_none(), "Ctrl+S passes through");
+        assert!(translate_key(&k("S"), &k("S"), p, keyboard::Modifiers::COMMAND | keyboard::Modifiers::SHIFT, Some("S"), Area::Hex).is_none(), "Ctrl+Shift+S passes through");
         assert!(matches!(translate_key(&k("z"), &k("z"), p, keyboard::Modifiers::COMMAND, None, Area::Hex), Some(HexAction::Undo)));
         let tab = keyboard::Key::Named(keyboard::key::Named::Tab);
         assert!(matches!(translate_key(&tab, &tab, p, none, None, Area::Hex), Some(HexAction::ToggleArea)));
