@@ -123,6 +123,7 @@ veloedit --help
 | `Ctrl+G` | go to line (`:42`; in hex: `:0x1F40`) |
 | `Ctrl+B` | toggle sidebar |
 | `Ctrl+S` `Ctrl+W` `Ctrl+N` `Ctrl+Q` | save / close tab / new / quit |
+| `Ctrl+Shift+S` | save as |
 | `Ctrl+Tab` `Ctrl+Shift+Tab` | next / previous tab |
 | `Ctrl+Shift+[` `Ctrl+Shift+]` | fold / unfold (the bracket *keys*, e.g. ğ/ü on a Turkish keyboard) |
 | `Ctrl+=` `Ctrl+-` `Ctrl+0` (numpad `+` `-` `0` too), `Ctrl+wheel` | zoom in / out / reset |

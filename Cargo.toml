@@ -134,3 +134,5 @@ strip = true
 tokio = { version = "1", features = ["rt", "time"] }
 # Headless UI tests/screenshots (tiny-skia software renderer, no display needed).
 iced_test = "0.14"
+# Runs the tasks an update returns, to see what they write (iced itself keeps `runtime` private).
+iced_runtime = "0.14"

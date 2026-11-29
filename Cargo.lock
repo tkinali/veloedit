@@ -3553,6 +3553,7 @@ version = "0.2.1"
 dependencies = [
  "dirs",
  "iced",
+ "iced_runtime",
  "iced_test",
  "ignore",
  "image",

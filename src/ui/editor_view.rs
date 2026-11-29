@@ -1142,6 +1142,7 @@ mod tests {
         for c in ["s", "p", "b", "w", "n"] {
             assert!(key(k(c), M::COMMAND, Some(c)).is_none(), "ctrl+{c} must pass through");
         }
+        assert!(key(k("S"), M::COMMAND | M::SHIFT, Some("S")).is_none(), "Ctrl+Shift+S (Save As) must pass through");
         assert!(matches!(key(k("a"), M::empty(), Some("a")), Some(Action::Insert(t)) if t == "a"));
         assert!(matches!(key(k("ğ"), M::empty(), Some("ğ")), Some(Action::Insert(t)) if t == "ğ"));
         assert!(

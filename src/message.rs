@@ -217,6 +217,10 @@ pub enum Message {
     SaveActive,
     SaveTab { id: TabId, then_close: bool, force: bool },
     SavePicked { id: TabId, path: Option<PathBuf>, then_close: bool },
+    /// "Save As...": the active tab (or tab `id`) to a name chosen in a dialog.
+    SaveActiveAs,
+    SaveTabAs(TabId),
+    SaveAsPicked { id: TabId, path: Option<PathBuf> },
     Saved {
         id: TabId,
         path: PathBuf,

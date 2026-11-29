@@ -714,6 +714,144 @@ fn save_writes_atomically_and_clears_dirty() {
     assert!(!app.tabs.get(id).unwrap().is_dirty());
 }
 
+/// Runs a task made of plain futures (no widget operations) and returns the messages it produced.
+fn outputs(task: Task<Message>) -> Vec<Message> {
+    use iced::futures::StreamExt;
+    let Some(stream) = iced_runtime::task::into_stream(task) else { return vec![] };
+    block_on(
+        stream
+            .filter_map(|action| async move {
+                match action {
+                    iced_runtime::Action::Output(message) => Some(message),
+                    _ => None,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Hands `message` to the app and plays back what its task answers, until nothing is left.
+fn update_and_run(app: &mut App, message: Message) {
+    let mut queue = vec![message];
+    while let Some(m) = queue.pop() {
+        queue.extend(outputs(app.update(m)));
+    }
+}
+
+#[test]
+fn save_as_writes_the_text_under_a_new_name_and_the_tab_follows_it() {
+    let _turn = session_lock();
+    let root = project();
+    let old = root.join("draft.txt");
+    fs::write(&old, "one\n").unwrap();
+    let mut app = booted(vec![]);
+    open(&mut app, &old);
+    let id = app.tabs.active_id().unwrap();
+    drop(app.update(Message::Editor(id, Action::Insert("X".into()))));
+
+    // A cancelled dialog changes nothing.
+    update_and_run(&mut app, Message::SaveAsPicked { id, path: None });
+    assert_eq!(app.tabs.get(id).unwrap().path.as_deref(), Some(old.as_path()));
+    assert!(app.tabs.get(id).unwrap().is_dirty());
+
+    let new = root.join("final.rs");
+    update_and_run(&mut app, Message::SaveAsPicked { id, path: Some(new.clone()) });
+
+    assert_eq!(fs::read_to_string(&new).unwrap(), "Xone\n");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "one\n", "the file it came from keeps what it had");
+    let tab = app.tabs.get(id).unwrap();
+    assert_eq!(tab.path.as_deref(), Some(new.as_path()));
+    assert_eq!(tab.title, "final.rs");
+    assert!(!tab.is_dirty());
+    assert_eq!(text_doc(&app, id).hl.lang, Some(Lang::Rust), "the new name decides the language");
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("Saved final.rs")), "{:?}", app.notice);
+
+    // From now on Save writes to the new file.
+    drop(app.update(Message::Editor(id, Action::Insert("Y".into()))));
+    update_and_run(&mut app, Message::SaveActive);
+    assert_eq!(fs::read_to_string(&new).unwrap(), "XYone\n");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "one\n");
+}
+
+#[test]
+fn save_as_under_the_same_name_is_a_plain_save_and_never_hides_a_conflict() {
+    let _turn = session_lock();
+    let root = project();
+    let file = root.join("same.txt");
+    fs::write(&file, "one\n").unwrap();
+    let mut app = booted(vec![]);
+    open(&mut app, &file);
+    let id = app.tabs.active_id().unwrap();
+    drop(app.update(Message::Editor(id, Action::Insert("X".into()))));
+
+    update_and_run(&mut app, Message::SaveAsPicked { id, path: Some(file.clone()) });
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Xone\n");
+    assert!(!app.tabs.get(id).unwrap().is_dirty());
+
+    // The file changed on disk meanwhile: picking its own name asks, like Save does.
+    drop(app.update(Message::Editor(id, Action::Insert("Z".into()))));
+    if let Some(Doc::Text(doc)) = app.tabs.get_mut(id).map(|t| &mut t.doc) {
+        doc.conflict = true;
+    }
+    update_and_run(&mut app, Message::SaveAsPicked { id, path: Some(file.clone()) });
+    assert!(matches!(app.dialog, Some(Dialog::Conflict { .. })), "asks before overwriting");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Xone\n", "nothing was written");
+}
+
+#[test]
+fn save_as_refuses_a_name_that_is_open_in_another_tab() {
+    let _turn = session_lock();
+    let root = project();
+    let (a, b) = (root.join("tab-a.txt"), root.join("tab-b.txt"));
+    fs::write(&a, "a\n").unwrap();
+    fs::write(&b, "b\n").unwrap();
+    let mut app = booted(vec![]);
+    open(&mut app, &a);
+    open(&mut app, &b);
+    let id = app.tabs.active_id().unwrap();
+    drop(app.update(Message::Editor(id, Action::Insert("X".into()))));
+
+    update_and_run(&mut app, Message::SaveAsPicked { id, path: Some(a.clone()) });
+    assert_eq!(fs::read_to_string(&a).unwrap(), "a\n", "the other tab's file is not overwritten");
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b\n");
+    assert_eq!(app.tabs.get(id).unwrap().path.as_deref(), Some(b.as_path()));
+    assert!(app.tabs.get(id).unwrap().is_dirty());
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("open in another tab")), "{:?}", app.notice);
+}
+
+#[test]
+fn save_as_is_for_text_tabs_in_the_menu_the_palette_and_the_keyboard() {
+    use crate::palette::Command;
+    let _turn = session_lock();
+    let root = project();
+    let mut app = booted(vec![]);
+
+    // The palette lists it, and runs the same thing as the menu and Ctrl+Shift+S.
+    assert!(crate::palette::rank_commands("save as").contains(&Command::SaveAs));
+    assert!(matches!(command_message(Command::SaveAs), Message::SaveActiveAs));
+
+    let save_as = |app: &App| {
+        app.menu_entries(0).into_iter().find_map(|e| match e {
+            Entry::Item { label, enabled, .. } if label == "Save As..." => Some(enabled),
+            _ => None,
+        })
+    };
+    assert_eq!(save_as(&app), Some(false), "no tab, nothing to save");
+
+    open(&mut app, &root.join("hello.rs"));
+    assert_eq!(save_as(&app), Some(true));
+    app.settings.menu_bar = true;
+    drop(app.update(Message::OpenMenu(0)));
+    shot(&app, "save-as-file-menu");
+    drop(app.update(Message::CloseMenu));
+
+    // A binary file opens in the hex view: Save As is not offered, and says why when asked.
+    open(&mut app, &root.join("blob.bin"));
+    assert_eq!(save_as(&app), Some(false));
+    update_and_run(&mut app, Message::SaveActiveAs);
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("text files only")), "{:?}", app.notice);
+}
+
 /// Feeds what the watcher would trigger: re-read the file and hand it to the app.
 fn disk_event(app: &mut App, id: TabId, path: &Path) {
     let result = block_on(loader::reload(path.to_path_buf())).map(Handoff::new);
