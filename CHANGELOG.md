@@ -3,6 +3,19 @@
 Every release has a section here; its text becomes the release notes on GitHub
 (see [RELEASING.md](RELEASING.md)). Newest first.
 
+## 0.2.2 - 2026-11-30
+
+### Added
+- **Save As**: *File → Save As...*, `Ctrl+Shift+S` or *File: Save As...* in the command palette. The
+  dialog opens in the file's folder with its current name; the text is written under the name you
+  pick, the tab follows it (its title, and the highlighting by the new extension) and the old file
+  keeps what it had. Picking the file's own name is an ordinary save, and a name that is open in
+  another tab is refused. It is not offered in the hex and image views.
+- **A first look at macOS.** The code now builds and its tests pass on macOS, checked on every change.
+  There is no macOS download and no support yet: nobody has run VeloEdit on a Mac. A few details
+  that only matter there are in: folders and links open with `open`, the editor font is Menlo, and
+  changes made outside the editor are noticed in folders reached through a symlink such as `/tmp`.
+
 ## 0.2.1 - 2026-11-24
 
 ### Added
