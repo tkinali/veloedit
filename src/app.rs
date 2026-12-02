@@ -27,11 +27,11 @@ use crate::{
     project_search,
     search,
     settings::{self, Settings},
-    git::{self, Base, GitState, status::Job},
+    git::{self, Base, GitState, changes, status::Job},
     syntax::{self, Lang, Syntax},
     session::{self, SessionFile, Snapshot, TabKind, TabRecord},
     ui::{
-        find_bar, hex_view, image_view,
+        changes_panel, find_bar, hex_view, image_view,
         menu::{self, Entry},
         markdown_view, menu_bar, palette as palette_view, search_panel, settings_panel,
         sidebar::{self, Scroll},
@@ -171,6 +171,9 @@ pub struct App {
     index_building: bool,
     find: Find,
     settings_open: bool,
+    /// "Show Git Changes": the popup, while it is open.
+    changes: Option<changes_panel::Panel>,
+    changes_seq: u64,
     /// Where to put the selection once a file opened from a search hit is loaded.
     goto: Option<(PathBuf, usize, usize, usize)>,
     /// Latest search generation; running searches abort when it moves on.
@@ -230,6 +233,8 @@ impl App {
             index_building: false,
             find: Find::default(),
             settings_open: false,
+            changes: None,
+            changes_seq: 0,
             goto: None,
             search_gen: Arc::default(),
             shift_down: false,
@@ -964,6 +969,63 @@ impl App {
                     None => Task::none(),
                 }
             }
+            Message::ShowChangesHere => match self.changes_target() {
+                Some(dir) => self.update(Message::ShowChanges(dir)),
+                None => {
+                    self.notice = Some("No git repository open".into());
+                    Task::none()
+                }
+            },
+            Message::ShowChanges(dir) => {
+                let dirs = self.repo.repos_for(&dir);
+                if dirs.is_empty() {
+                    self.notice = Some("Not in a git repository".into());
+                    return Task::none();
+                }
+                self.popup = None;
+                self.changes = Some(changes_panel::Panel::new(dirs, 0));
+                self.ask_changes()
+            }
+            Message::ChangesLoaded { seq, repos } => {
+                if let Some(p) = self.changes.as_mut().filter(|p| p.seq == seq) {
+                    p.repos = Some(repos);
+                }
+                Task::none()
+            }
+            Message::ChangesRefresh => self.ask_changes(),
+            Message::ChangesFold(fold) => {
+                if let Some(p) = &mut self.changes {
+                    if !p.folded.remove(&fold) {
+                        p.folded.insert(fold);
+                    }
+                }
+                Task::none()
+            }
+            Message::ChangesFoldAll(collapse) => {
+                if let Some(p) = &mut self.changes {
+                    p.folded = if collapse { changes::folds(p.repos.as_deref().unwrap_or(&[])).into_iter().collect() } else { HashSet::new() };
+                    p.scroll_y = 0.0;
+                }
+                Task::none()
+            }
+            Message::ChangesScrolled { y, height } => {
+                if let Some(p) = &mut self.changes {
+                    (p.scroll_y, p.scroll_h) = (y, height);
+                }
+                Task::none()
+            }
+            Message::ChangesOpen { path, deleted } => {
+                if deleted {
+                    self.notice = Some(format!("{} was deleted", display_name(&path)));
+                    return Task::none();
+                }
+                self.changes = None;
+                self.update(Message::OpenPinned(path))
+            }
+            Message::CloseChanges => {
+                self.changes = None;
+                self.settle()
+            }
             Message::SaveActiveAs => match self.tabs.active_id() {
                 Some(id) => self.update(Message::SaveTabAs(id)),
                 None => Task::none(),
@@ -1296,6 +1358,9 @@ impl App {
                 if self.dialog.take().is_some() {
                     self.close_queue.clear();
                     return Task::none();
+                }
+                if self.changes.take().is_some() {
+                    return self.settle();
                 }
                 if self.palette.take().is_some() || std::mem::take(&mut self.settings_open) {
                     return self.settle();
@@ -1876,7 +1941,7 @@ impl App {
 
     /// Any modal layer that owns the keyboard.
     fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.palette.is_some() || self.settings_open || self.prompt.is_some()
+        self.dialog.is_some() || self.palette.is_some() || self.settings_open || self.prompt.is_some() || self.changes.is_some()
     }
 
     fn open_prompt(&mut self, kind: PromptKind, text: String) -> Task<Message> {
@@ -1958,6 +2023,9 @@ impl App {
             e.push(Entry::item("New Folder...", "", Message::NewFolderIn(p())));
             e.push(Entry::Sep);
             e.push(Entry::item("Find in Folder...", "", Message::FindInFolder(p())));
+            if !self.repo.repos_for(path).is_empty() {
+                e.push(Entry::item("Show Git Changes...", "", Message::ShowChanges(p())));
+            }
         } else {
             e.push(Entry::item("Open", "", Message::OpenPinned(p())));
         }
@@ -2319,6 +2387,10 @@ impl App {
         tasks.push(self.git_jobs(moved.iter().cloned().map(Job::Status)));
         tasks.push(self.git_jobs_for(&changed));
         if !moved.is_empty() {
+            // The list of changes, when it is open, follows a commit or `git add` made elsewhere.
+            if self.changes.is_some() {
+                tasks.push(self.ask_changes());
+            }
             // A commit, checkout or `git add` outside: the open files' gutters compare with the
             // new `HEAD`.
             for tab in self.tabs.iter_mut() {
@@ -2451,6 +2523,26 @@ impl App {
         write_task(id, path, text, version, then_close)
     }
 
+    /// Asks git, on a worker, for the list the changes popup shows. The answer of an earlier
+    /// asking is dropped when a newer one has been made.
+    fn ask_changes(&mut self) -> Task<Message> {
+        let Some(panel) = self.changes.as_mut() else { return Task::none() };
+        self.changes_seq += 1;
+        panel.seq = self.changes_seq;
+        let (seq, dirs) = (panel.seq, panel.dirs.clone());
+        Task::perform(changes::fetch_bounded(dirs), move |repos| Message::ChangesLoaded { seq, repos })
+    }
+
+    /// The folder "Git: Show Changes" is about: where the open file is, else the first open
+    /// folder that has git.
+    fn changes_target(&self) -> Option<PathBuf> {
+        let file_dir = self.tabs.active().and_then(|t| t.path.as_deref()).and_then(Path::parent).map(Path::to_path_buf);
+        file_dir
+            .into_iter()
+            .chain(self.ws.root_paths())
+            .find(|dir| !self.repo.repos_for(dir).is_empty())
+    }
+
     /// What goes to disk, at `path`, for text tab `id`, with the document's version it
     /// belongs to. With "trim on save" the blanks at the ends of the lines are removed from
     /// the buffer first (one undo step, like any edit), so what is written is what the buffer
@@ -2475,11 +2567,11 @@ impl App {
     /// (new/reused widget state) while our model keeps the authoritative one.
     fn settle(&mut self) -> Task<Message> {
         let ui = match self.tabs.active().map(|t| &t.doc) {
-            Some(Doc::Text(_)) if self.palette.is_none() && self.dialog.is_none() && self.prompt.is_none() => {
+            Some(Doc::Text(_)) if self.palette.is_none() && self.dialog.is_none() && self.prompt.is_none() && self.changes.is_none() => {
                 let second = self.tabs.active().and_then(|t| t.split.as_ref()).is_some_and(|s| s.focus == Pane::Second);
                 widget::operation::focus(if second { text_view::EDITOR2_ID } else { text_view::EDITOR_ID })
             }
-            Some(Doc::Hex(_)) if self.palette.is_none() && self.dialog.is_none() && self.prompt.is_none() && !self.settings_open => {
+            Some(Doc::Hex(_)) if self.palette.is_none() && self.dialog.is_none() && self.prompt.is_none() && !self.settings_open && self.changes.is_none() => {
                 widget::operation::focus(hex_view::HEX_ID)
             }
             _ => Task::none(),
@@ -3109,6 +3201,9 @@ impl App {
             Some(p) => layers.push(palette_view::view(c, p, self.index_building, self.ws.is_empty())),
             None => {}
         }
+        if let Some(p) = &self.changes {
+            layers.push(changes_panel::view(c, p));
+        }
         match &self.popup {
             Some(Popup::Context { at, entries, width }) => layers.push(menu::popup(c, entries.clone(), *at, 0.0, *width)),
             Some(Popup::Menu(i)) if self.settings.menu_bar => layers.push(menu::popup(
@@ -3157,6 +3252,7 @@ fn command_message(cmd: Command) -> Message {
         Command::OpenSettings => Message::OpenSettings,
         Command::SettingsPanel => Message::OpenSettingsPanel,
         Command::RefreshGit => Message::RefreshGit,
+        Command::ShowGitChanges => Message::ShowChangesHere,
         Command::Find => Message::OpenFind { replace: false },
         Command::Replace => Message::OpenFind { replace: true },
         Command::FindNext => Message::FindNext,

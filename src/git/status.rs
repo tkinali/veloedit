@@ -126,7 +126,7 @@ pub fn fetch(root: &Path) -> Option<Fetched> {
     Some(Fetched { map: parse(root, prefix.trim_end_matches('\r'), &out), git_dir })
 }
 
-fn run(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(super) fn run(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = git()
         .arg("-C")
         .arg(dir)
@@ -318,6 +318,18 @@ impl Tree {
                 None => Vec::new(),
             },
         }
+    }
+
+    /// The folders whose changes "Show Git Changes" lists for `dir`: `dir` itself when it lies in
+    /// a repository, else the repositories below it (a `/var/www` of several sites). Empty when
+    /// there is no git here, or its first status has not arrived yet.
+    pub fn repos_for(&self, dir: &Path) -> Vec<PathBuf> {
+        if self.units.keys().any(|repo| dir.starts_with(repo)) {
+            return vec![dir.to_path_buf()];
+        }
+        let mut below: Vec<PathBuf> = self.units.keys().filter(|repo| repo.starts_with(dir)).cloned().collect();
+        below.sort();
+        below
     }
 
     /// The repositories of `root` (empty until the first [`discover`] ended).
