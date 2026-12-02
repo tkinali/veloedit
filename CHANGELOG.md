@@ -3,6 +3,28 @@
 Every release has a section here; its text becomes the release notes on GitHub
 (see [RELEASING.md](RELEASING.md)). Newest first.
 
+## 0.2.3 - 2026-12-02
+
+### Added
+- **Show Git Changes**: right-click a folder in a git repository and pick *Show Git Changes...*, or use
+  *Git: Show Changes* in the command palette. A popup lists what changed since the last commit as a
+  tree that folds, like VS Code's source control view: edited, new and **deleted** files (a deleted
+  file's name is struck through), staged changes in a group of their own, every file of a new folder,
+  and single-child folders on one line (`public / assets / images`). Click a file to open it, or use
+  the keyboard: `↑` `↓` move, `Enter` opens or folds, `←` `→` fold and unfold, `Esc` closes. On a
+  folder of sites such as `/var/www` it has a header for each site that has changes. It follows a
+  `git add` or `git commit` made in a terminal while it is open.
+
+### Changed
+- **The sidebar shows the files `.gitignore` skips**, dimmed. Until now `.env` files, logs, `vendor/`
+  and build folders were not listed at all. *Ctrl+P* and *Find in Files* still leave them out.
+  A folder opened inside an ignored one is not watched for changes (a build rewrites those all the
+  time); it is read again each time it is opened.
+- **Text files up to 256 MiB open as text** (it was 16 MiB), so a database dump of a couple of hundred
+  megabytes is an ordinary tab. From 16 MiB on, a note in the status bar says that colors and git marks
+  are off. While such a text is being edited, its unsaved draft is written at most every 20 seconds
+  (and always when the editor closes). Files over 256 MiB still open in the hex view.
+
 ## 0.2.2 - 2026-11-30
 
 ### Added
