@@ -24,7 +24,8 @@ pub struct Entry {
 pub fn read_dir(dir: &Path) -> Vec<Entry> {
     // Everything that is in the folder, listed first: a file created while this runs is then
     // either in this list and known to the rules below, or not in it (and found by the next
-    // listing), never listed and wrongly marked as ignored.
+    // listing), never listed and wrongly marked as ignored. (See the filter below for the
+    // opposite case, a file that vanishes while this runs.)
     let Ok(all) = std::fs::read_dir(dir) else { return Vec::new() };
     let all: Vec<std::fs::DirEntry> = all.filter_map(Result::ok).filter(|e| e.file_name() != ".git").collect();
 
@@ -44,6 +45,9 @@ pub fn read_dir(dir: &Path) -> Vec<Entry> {
 
     let mut out: Vec<Entry> = all
         .into_iter()
+        // An entry the rules did not let through, and that is gone by now, was a file that came
+        // and went while this ran (a save writes a temporary file first): not an ignored one.
+        .filter(|e| shown.contains(&e.file_name()) || std::fs::symlink_metadata(e.path()).is_ok())
         .map(|e| {
             let path = e.path();
             // `is_dir()` on the path follows symlinks (symlinked dirs are dirs).

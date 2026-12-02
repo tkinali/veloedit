@@ -133,7 +133,9 @@ fn every_view_kind_renders() {
     let names: Vec<_> = app.ws.rows().iter().map(|r| r.node.entry.name.clone()).collect();
     assert!(names.contains(&"node_modules".to_owned()), "a folder .gitignore skips is still listed: {names:?}");
     let ignored: Vec<_> = app.ws.rows().iter().filter(|r| r.node.entry.ignored).map(|r| r.node.entry.name.clone()).collect();
-    assert_eq!(ignored, vec!["node_modules"], "...and marked as ignored");
+    // (Other tests write temporary files into this folder at the same time: look at the ones that matter.)
+    assert!(ignored.contains(&"node_modules".to_owned()), "...and marked as ignored: {ignored:?}");
+    assert!(!ignored.contains(&"sub".to_owned()) && !ignored.contains(&".gitignore".to_owned()), "what the rules let through is not: {ignored:?}");
     assert!(names.contains(&"sub".to_owned()));
 
     open(&mut app, &root.join("hello.rs"));
