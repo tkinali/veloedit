@@ -3418,8 +3418,11 @@ fn the_git_changes_popup_lists_what_changed_folds_and_opens_files() {
     let panel = app.changes.as_ref().unwrap();
     assert_eq!((panel.repos.as_ref().unwrap()[0].staged.len(), panel.total()), (1, 6), "one staged, four still loose, one deleted");
     let mut ui = iced_test::simulator(app.view());
-    assert!(ui.find("Staged Changes").is_ok() && ui.find("old.twig").is_ok() && ui.find("D").is_ok());
+    assert!(ui.find("Staged Changes").is_ok() && ui.find("D").is_ok());
     drop(ui);
+    // The deleted file is in the list, as a deleted one (its name is drawn struck through).
+    let deleted = app.changes.as_ref().unwrap().rows().into_iter().any(|r| matches!(r, Row::File { name, kind: crate::git::changes::Kind::Deleted, .. } if name == "old.twig"));
+    assert!(deleted);
     shot(&app, "git-changes-staged");
 
     // A commit made in a terminal: git's own files change and the open list follows.
@@ -3481,4 +3484,76 @@ fn the_git_changes_popup_of_a_folder_of_sites_has_a_header_per_site() {
     assert!(ui.find("2 of 3 repositories").is_ok() && ui.find("a.loc").is_ok() && ui.find("x.php").is_ok());
     drop(ui);
     shot(&app, "git-changes-sites");
+}
+
+#[test]
+fn the_git_changes_popup_can_be_driven_from_the_keyboard() {
+    use crate::message::ChangesKey::{Activate, First, Last, Left, Right};
+    let _turn = session_lock();
+    let root = scratch().join("git-changes-keys");
+    let first = [("a/x.txt", "1\n"), ("a/y.txt", "1\n"), ("b/z.txt", "1\n"), ("top.txt", "1\n")];
+    if git_repo(&root, &first).is_none() {
+        return; // no git here
+    }
+    for (f, _) in first {
+        fs::write(root.join(f), "2\n").unwrap();
+    }
+    let mut app = booted(vec![root.clone()]);
+    scan_all(&mut app, &root);
+    deliver_git_status(&mut app, &root);
+    update_and_run(&mut app, Message::ShowChanges(root.clone()));
+
+    let at = |app: &App| app.changes.as_ref().map(|p| (p.selected, p.rows().len()));
+    // Six lines: a, x, y, b, z, top.txt. The first is highlighted.
+    assert_eq!(at(&app), Some((0, 6)));
+    update_and_run(&mut app, Message::PaletteMove(1));
+    assert_eq!(at(&app), Some((1, 6)), "arrow down");
+    update_and_run(&mut app, Message::PaletteMove(-5));
+    assert_eq!(at(&app), Some((0, 6)), "not above the top");
+    update_and_run(&mut app, Message::PaletteMove(99));
+    assert_eq!(at(&app), Some((5, 6)), "not below the end");
+    update_and_run(&mut app, Message::ChangesKey(First));
+    assert_eq!(at(&app), Some((0, 6)));
+    shot(&app, "git-changes-keys");
+
+    // Left folds the folder under the highlight, Right opens it and then steps into it.
+    update_and_run(&mut app, Message::ChangesKey(Left));
+    assert_eq!(at(&app), Some((0, 4)), "a is folded: a, b, z, top.txt");
+    update_and_run(&mut app, Message::ChangesKey(Left));
+    assert_eq!(at(&app), Some((0, 4)), "a closed folder stays closed");
+    update_and_run(&mut app, Message::ChangesKey(Right));
+    assert_eq!(at(&app), Some((0, 6)));
+    update_and_run(&mut app, Message::ChangesKey(Right));
+    assert_eq!(at(&app), Some((1, 6)), "an open folder: Right goes to its first line");
+    update_and_run(&mut app, Message::ChangesKey(Right));
+    assert_eq!(at(&app), Some((1, 6)), "a file does nothing");
+
+    // Enter on a folder folds and unfolds it; a click highlights the line it hit and acts on it.
+    update_and_run(&mut app, Message::ChangesKey(First));
+    update_and_run(&mut app, Message::ChangesKey(Activate));
+    assert_eq!(at(&app), Some((0, 4)));
+    update_and_run(&mut app, Message::ChangesKey(Activate));
+    assert_eq!(at(&app), Some((0, 6)));
+    update_and_run(&mut app, Message::ChangesClick(3));
+    assert_eq!(at(&app), Some((3, 5)), "b was clicked: it is highlighted and folded");
+
+    // A folding that makes the list shorter keeps the highlight inside it.
+    update_and_run(&mut app, Message::ChangesKey(Last));
+    assert_eq!(at(&app), Some((4, 5)));
+    update_and_run(&mut app, Message::ChangesFoldAll(true));
+    assert_eq!(at(&app), Some((0, 3)), "a, b and top.txt, which is in no folder");
+
+    // Enter on a file opens it and closes the popup.
+    update_and_run(&mut app, Message::ChangesFoldAll(false));
+    update_and_run(&mut app, Message::ChangesKey(Last));
+    update_and_run(&mut app, Message::ChangesKey(Activate));
+    assert!(app.changes.is_none());
+    assert_eq!(app.tabs.active().and_then(|t| t.path.clone()), Some(root.join("top.txt")));
+
+    // With the popup closed these keys do nothing (the palette and dialogs share them).
+    let tabs = app.tabs.iter().count();
+    for m in [Message::ChangesKey(Activate), Message::ChangesKey(Last), Message::PaletteMove(1), Message::ChangesClick(0)] {
+        update_and_run(&mut app, m);
+    }
+    assert_eq!(app.tabs.iter().count(), tabs);
 }

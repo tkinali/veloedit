@@ -22,7 +22,7 @@ use crate::{
     fileops,
     find::{self, Find},
     fsx,
-    message::{CloseChoice, ConflictChoice, FindFlag, Handoff, Message, Toggle},
+    message::{ChangesKey, CloseChoice, ConflictChoice, FindFlag, Handoff, Message, Toggle},
     palette::{self, Command, IndexedFile, Item, Mode, Palette, Target},
     project_search,
     search,
@@ -989,6 +989,7 @@ impl App {
             Message::ChangesLoaded { seq, repos } => {
                 if let Some(p) = self.changes.as_mut().filter(|p| p.seq == seq) {
                     p.repos = Some(repos);
+                    p.clamp();
                 }
                 Task::none()
             }
@@ -998,13 +999,14 @@ impl App {
                     if !p.folded.remove(&fold) {
                         p.folded.insert(fold);
                     }
+                    p.clamp();
                 }
                 Task::none()
             }
             Message::ChangesFoldAll(collapse) => {
                 if let Some(p) = &mut self.changes {
                     p.folded = if collapse { changes::folds(p.repos.as_deref().unwrap_or(&[])).into_iter().collect() } else { HashSet::new() };
-                    p.scroll_y = 0.0;
+                    (p.scroll_y, p.selected) = (0.0, 0);
                 }
                 Task::none()
             }
@@ -1013,6 +1015,31 @@ impl App {
                     (p.scroll_y, p.scroll_h) = (y, height);
                 }
                 Task::none()
+            }
+            Message::ChangesClick(i) => {
+                if let Some(p) = &mut self.changes {
+                    p.selected = i;
+                }
+                self.change_row_action(i)
+            }
+            Message::ChangesKey(key) => {
+                let Some(p) = &self.changes else { return Task::none() };
+                let (i, rows) = (p.selected, p.rows());
+                // What the highlighted line can fold: (its fold key, whether it is open).
+                let foldable = match rows.get(i) {
+                    Some(changes::Row::Repo { fold, open, .. } | changes::Row::Group { fold, open, .. } | changes::Row::Dir { fold, open, .. }) => {
+                        Some((fold.clone(), *open))
+                    }
+                    _ => None,
+                };
+                match (key, foldable) {
+                    (ChangesKey::Activate, _) => self.change_row_action(i),
+                    (ChangesKey::Left, Some((fold, true))) | (ChangesKey::Right, Some((fold, false))) => self.update(Message::ChangesFold(fold)),
+                    (ChangesKey::Right, Some((_, true))) => self.changes_move(|p| p.move_by(1)),
+                    (ChangesKey::First, _) => self.changes_move(|p| p.selected = 0),
+                    (ChangesKey::Last, _) => self.changes_move(|p| p.selected = usize::MAX),
+                    _ => Task::none(),
+                }
             }
             Message::ChangesOpen { path, deleted } => {
                 if deleted {
@@ -1484,6 +1511,9 @@ impl App {
                 Task::batch([t, self.refresh_palette()])
             }
             Message::PaletteMove(delta) => {
+                if self.changes.is_some() {
+                    return self.changes_move(|p| p.move_by(delta));
+                }
                 let Some(p) = &mut self.palette else { return Task::none() };
                 p.select(delta);
                 if p.mode != Mode::Search {
@@ -2533,6 +2563,32 @@ impl App {
         Task::perform(changes::fetch_bounded(dirs), move |repos| Message::ChangesLoaded { seq, repos })
     }
 
+    /// Does what a click on line `i` of the changes list does: folds a folder or group, opens a file.
+    fn change_row_action(&mut self, i: usize) -> Task<Message> {
+        let Some(row) = self.changes.as_ref().and_then(|p| p.rows().into_iter().nth(i)) else { return Task::none() };
+        match row {
+            changes::Row::Repo { fold, .. } | changes::Row::Group { fold, .. } | changes::Row::Dir { fold, .. } => {
+                self.update(Message::ChangesFold(fold))
+            }
+            changes::Row::File { path, kind, .. } => self.update(Message::ChangesOpen { path, deleted: kind == changes::Kind::Deleted }),
+            changes::Row::More(_) => Task::none(),
+        }
+    }
+
+    /// Moves the highlight of the changes list and scrolls it into view when it left it.
+    fn changes_move(&mut self, mv: impl FnOnce(&mut changes_panel::Panel)) -> Task<Message> {
+        let Some(p) = &mut self.changes else { return Task::none() };
+        mv(p);
+        p.clamp();
+        match p.reveal() {
+            Some(y) => {
+                p.scroll_y = y;
+                scroll_to(changes_panel::SCROLL_ID, y)
+            }
+            None => Task::none(),
+        }
+    }
+
     /// The folder "Git: Show Changes" is about: where the open file is, else the first open
     /// folder that has git.
     fn changes_target(&self) -> Option<PathBuf> {
@@ -3294,6 +3350,12 @@ fn modal_key(event: Event, _status: event::Status, _window: window::Id) -> Optio
         Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
         Key::Named(Named::PageDown) => Some(Message::PaletteMove(palette::VISIBLE as isize)),
         Key::Named(Named::PageUp) => Some(Message::PaletteMove(-(palette::VISIBLE as isize))),
+        // The git changes popup's own keys (every other modal ignores them).
+        Key::Named(Named::Enter | Named::Space) => Some(Message::ChangesKey(ChangesKey::Activate)),
+        Key::Named(Named::ArrowLeft) => Some(Message::ChangesKey(ChangesKey::Left)),
+        Key::Named(Named::ArrowRight) => Some(Message::ChangesKey(ChangesKey::Right)),
+        Key::Named(Named::Home) => Some(Message::ChangesKey(ChangesKey::First)),
+        Key::Named(Named::End) => Some(Message::ChangesKey(ChangesKey::Last)),
         _ => match shortcut(&key, &modified_key, physical_key, modifiers) {
             Some(m @ Message::OpenPalette(_)) => Some(m),
             _ => None,
