@@ -22,7 +22,13 @@ pub struct Entry {
 /// outside a git repo) would leave out is marked [`Entry::ignored`]. Blocking: call from a
 /// worker task.
 pub fn read_dir(dir: &Path) -> Vec<Entry> {
-    // What the ignore rules let through...
+    // Everything that is in the folder, listed first: a file created while this runs is then
+    // either in this list and known to the rules below, or not in it (and found by the next
+    // listing), never listed and wrongly marked as ignored.
+    let Ok(all) = std::fs::read_dir(dir) else { return Vec::new() };
+    let all: Vec<std::fs::DirEntry> = all.filter_map(Result::ok).filter(|e| e.file_name() != ".git").collect();
+
+    // What the ignore rules let through.
     let walker = ignore::WalkBuilder::new(dir)
         .max_depth(Some(1))
         .hidden(false)
@@ -36,11 +42,8 @@ pub fn read_dir(dir: &Path) -> Vec<Entry> {
         .map(|e| e.file_name().to_os_string())
         .collect();
 
-    // ...and everything that is in the folder.
-    let Ok(all) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Entry> = all
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name() != ".git")
+        .into_iter()
         .map(|e| {
             let path = e.path();
             // `is_dir()` on the path follows symlinks (symlinked dirs are dirs).
