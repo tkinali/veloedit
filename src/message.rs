@@ -230,6 +230,10 @@ pub enum Message {
     /// A file of the list was clicked (a deleted one has nothing to open).
     ChangesOpen { path: PathBuf, deleted: bool },
     ChangesScrolled { y: f32, height: f32 },
+    /// A line of the list was clicked (its index among the visible lines).
+    ChangesClick(usize),
+    /// A key of the popup that is not an arrow up/down (those are `PaletteMove`).
+    ChangesKey(ChangesKey),
     CloseChanges,
     /// "Save As...": the active tab (or tab `id`) to a name chosen in a dialog.
     SaveActiveAs,
@@ -277,6 +281,19 @@ pub enum Message {
     // --- hex ---
     Hex(TabId, crate::editor::hex::HexAction),
     HexSaved { id: TabId, saved: Arc<Vec<(u64, u8)>>, then_close: bool, result: Result<(), String> },
+}
+
+/// Keys of the git changes popup (besides arrow up/down and Esc, which every popup shares).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangesKey {
+    /// Enter or Space: fold or unfold a folder, open a file.
+    Activate,
+    /// Left: fold an open folder.
+    Left,
+    /// Right: unfold a closed folder, or step into an open one.
+    Right,
+    First,
+    Last,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

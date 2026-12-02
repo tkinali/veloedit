@@ -40,7 +40,8 @@ unsaved work across restarts, and never blocks the UI on disk, git or highlighti
   Changes* in the palette). A popup lists what changed since the last commit as a tree that folds,
   like VS Code's source control view: edited, new and **deleted** files, staged ones in a group of
   their own, every file of a new folder, single-child folders on one line (`public / assets /
-  images`). Click a file to open it. On a folder of sites it has a header per site that has changes.
+  images`). Click a file to open it, or use the keyboard: ↑ ↓ move, Enter opens or folds, ← → fold and
+  unfold, Esc closes. A deleted file is struck through. On a folder of sites it has a header per site that has changes.
 - **Markdown preview** next to the source, with real wrapping tables.
 - **Split view**: right-click a tab → *Split Right* / *Split Down* shows the same file twice, each pane with its own name bar, scroll position and caret, edits and undo shared. Tabs can be dragged to reorder them.
 - **Hot exit**: tabs, folders and *unsaved drafts* come back exactly as you left them.
