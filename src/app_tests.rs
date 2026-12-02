@@ -3332,3 +3332,153 @@ fn the_draft_of_a_very_large_text_is_not_rewritten_at_every_flush_but_always_on_
     assert_eq!(drafts(app.capture(true)), 1, "quitting writes the big one too");
     assert_eq!(drafts(app.capture(true)), 0, "and nothing is written twice");
 }
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let ok = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn the_git_changes_popup_lists_what_changed_folds_and_opens_files() {
+    use crate::{git::changes::Row, ui::changes_panel};
+    let _turn = session_lock();
+    let root = scratch().join("git-changes");
+    let first = [
+        ("config/admin_routes.yaml", "a: 1\n"),
+        ("src/Controller/AdminController.php", "<?php\n"),
+        ("templates/admin/base.html.twig", "1\n"),
+        ("templates/old.twig", "1\n"),
+    ];
+    if git_repo(&root, &first).is_none() {
+        return; // no git here
+    }
+    // Five changes, as in the VS Code list this was made after.
+    fs::write(root.join("config/admin_routes.yaml"), "a: 2\n").unwrap();
+    fs::write(root.join("src/Controller/AdminController.php"), "<?php // 2\n").unwrap();
+    fs::write(root.join("templates/admin/base.html.twig"), "2\n").unwrap();
+    fs::create_dir_all(root.join("public/assets/images")).unwrap();
+    fs::write(root.join("public/assets/images/signature-banner.jpg"), "jpg").unwrap();
+    fs::write(root.join("templates/admin/mail_signatures.html.twig"), "new\n").unwrap();
+
+    let mut app = booted(vec![root.clone()]);
+    scan_all(&mut app, &root);
+    let item = |app: &App, dir: &Path, is_root: bool| {
+        app.context_entries(dir, true, is_root).into_iter().any(|e| matches!(e, Entry::Item { label, .. } if label == "Show Git Changes..."))
+    };
+    assert!(!item(&app, &root, true), "nothing is known before git answered");
+    deliver_git_status(&mut app, &root);
+    assert!(item(&app, &root, true) && item(&app, &root.join("src"), false), "a folder of a repository offers it");
+    assert!(!app.context_entries(&root.join("README"), false, false).iter().any(|e| matches!(e, Entry::Item { label, .. } if label == "Show Git Changes...")), "a file does not");
+
+    update_and_run(&mut app, Message::ShowChanges(root.clone()));
+    let panel = app.changes.as_ref().expect("the popup is open");
+    assert_eq!(panel.total(), 5);
+    let rows = panel.rows();
+    let dirs: Vec<&str> = rows.iter().filter_map(|r| if let Row::Dir { label, .. } = r { Some(label.as_str()) } else { None }).collect();
+    assert_eq!(dirs, vec!["config", "public / assets / images", "src / Controller", "templates / admin"]);
+    assert_eq!(rows.len(), 9);
+    assert!(app.modal_open(), "the editor behind it is not typed into");
+
+    // What is on screen: the title with its count, the folder chains, each file with its letter.
+    let mut ui = iced_test::simulator(app.view());
+    for t in ["Changes", "5", "public / assets / images", "signature-banner.jpg", "AdminController.php", "mail_signatures.html.twig", "Refresh"] {
+        assert!(ui.find(t).is_ok(), "{t} is on screen");
+    }
+    drop(ui);
+    shot(&app, "git-changes");
+
+    // Folding one folder hides its files; "Collapse" folds all, "Expand" opens all again.
+    let images = rows.iter().find_map(|r| match r {
+        Row::Dir { fold, label, .. } if label.starts_with("public") => Some(fold.clone()),
+        _ => None,
+    });
+    update_and_run(&mut app, Message::ChangesFold(images.unwrap()));
+    assert_eq!(app.changes.as_ref().unwrap().rows().len(), 8);
+    update_and_run(&mut app, Message::ChangesFoldAll(true));
+    assert_eq!(app.changes.as_ref().unwrap().rows().len(), 4);
+    update_and_run(&mut app, Message::ChangesFoldAll(false));
+    assert_eq!(app.changes.as_ref().unwrap().rows().len(), 9);
+
+    // An answer to an older asking is dropped.
+    update_and_run(&mut app, Message::ChangesLoaded { seq: 9999, repos: vec![] });
+    assert_eq!(app.changes.as_ref().unwrap().total(), 5);
+
+    // A file staged, another deleted, outside: after a refresh the list has the groups and the D.
+    git_in(&root, &["add", "templates/admin/base.html.twig"]);
+    fs::remove_file(root.join("templates/old.twig")).unwrap();
+    update_and_run(&mut app, Message::ChangesRefresh);
+    let panel = app.changes.as_ref().unwrap();
+    assert_eq!((panel.repos.as_ref().unwrap()[0].staged.len(), panel.total()), (1, 6), "one staged, four still loose, one deleted");
+    let mut ui = iced_test::simulator(app.view());
+    assert!(ui.find("Staged Changes").is_ok() && ui.find("old.twig").is_ok() && ui.find("D").is_ok());
+    drop(ui);
+    shot(&app, "git-changes-staged");
+
+    // A commit made in a terminal: git's own files change and the open list follows.
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "second"]);
+    update_and_run(&mut app, Message::FsChanged(vec![root.join(".git/index")]));
+    assert_eq!(app.changes.as_ref().unwrap().total(), 0, "nothing left to commit");
+    let mut ui = iced_test::simulator(app.view());
+    assert!(ui.find("No changes: everything is committed").is_ok());
+    drop(ui);
+
+    // A deleted file has nothing to open; a clicked file opens as a tab and closes the popup.
+    update_and_run(&mut app, Message::ChangesOpen { path: root.join("templates/old.twig"), deleted: true });
+    assert!(app.changes.is_some() && app.notice.as_deref().is_some_and(|n| n.contains("old.twig was deleted")));
+    update_and_run(&mut app, Message::ChangesOpen { path: root.join("config/admin_routes.yaml"), deleted: false });
+    assert!(app.changes.is_none());
+    assert_eq!(app.tabs.active().and_then(|t| t.path.clone()), Some(root.join("config/admin_routes.yaml")));
+
+    // Esc closes it, and the command palette's version starts from the open file's folder.
+    assert!(crate::palette::rank_commands("git changes").contains(&crate::palette::Command::ShowGitChanges));
+    fs::write(root.join("config/admin_routes.yaml"), "a: 3\n").unwrap();
+    fs::write(root.join("keep.txt"), "x\n").unwrap();
+    update_and_run(&mut app, Message::ShowChangesHere);
+    let panel = app.changes.as_ref().unwrap();
+    assert_eq!(panel.dirs, vec![root.join("config")]);
+    assert_eq!(panel.total(), 1, "only what is below that folder: not keep.txt");
+    drop(app.update(Message::Escape));
+    assert!(app.changes.is_none());
+    let _ = changes_panel::ROW_H;
+}
+
+#[test]
+fn the_git_changes_popup_of_a_folder_of_sites_has_a_header_per_site() {
+    use crate::git::changes::Row;
+    let _turn = session_lock();
+    let www = scratch().join("git-changes-sites");
+    let _ = fs::remove_dir_all(&www);
+    fs::create_dir_all(&www).unwrap();
+    for (site, files) in [("a.loc", vec![("src/x.php", "1\n")]), ("b.loc", vec![("index.php", "1\n")]), ("c.loc", vec![("clean.php", "1\n")])] {
+        if git_repo(&www.join(site), &files).is_none() {
+            return; // no git here
+        }
+    }
+    fs::write(www.join("a.loc/src/x.php"), "2\n").unwrap();
+    fs::write(www.join("b.loc/new.php"), "new\n").unwrap();
+
+    let mut app = booted(vec![www.clone()]);
+    scan_all(&mut app, &www);
+    deliver_git_status(&mut app, &www);
+    update_and_run(&mut app, Message::ShowChanges(www.clone()));
+
+    let panel = app.changes.as_ref().unwrap();
+    assert_eq!(panel.dirs.len(), 3, "every site below the folder is asked");
+    assert_eq!(panel.total(), 2);
+    let heads: Vec<(String, usize)> =
+        panel.rows().iter().filter_map(|r| if let Row::Repo { name, count, .. } = r { Some((name.clone(), *count)) } else { None }).collect();
+    assert_eq!(heads, vec![("a.loc".into(), 1), ("b.loc".into(), 1)], "c.loc has nothing to show");
+    let mut ui = iced_test::simulator(app.view());
+    assert!(ui.find("2 of 3 repositories").is_ok() && ui.find("a.loc").is_ok() && ui.find("x.php").is_ok());
+    drop(ui);
+    shot(&app, "git-changes-sites");
+}

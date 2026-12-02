@@ -6,6 +6,7 @@
 
 use std::{path::Path, process::{Command, Stdio}, sync::Arc};
 
+pub mod changes;
 pub mod status;
 
 use similar::{DiffOp, TextDiff};

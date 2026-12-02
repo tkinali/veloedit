@@ -1,5 +1,6 @@
 //! Pure view functions: `&State -> Element<Message>`. No state lives here.
 
+pub mod changes_panel;
 pub mod editor_view;
 pub mod file_badge;
 pub mod find_bar;

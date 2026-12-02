@@ -217,6 +217,20 @@ pub enum Message {
     SaveActive,
     SaveTab { id: TabId, then_close: bool, force: bool },
     SavePicked { id: TabId, path: Option<PathBuf>, then_close: bool },
+    // --- git changes popup ---
+    /// "Show Git Changes...": the changes below this folder (or in the repositories below it).
+    ShowChanges(PathBuf),
+    /// The command palette's version: the folder is chosen from the open file and folders.
+    ShowChangesHere,
+    ChangesLoaded { seq: u64, repos: Vec<crate::git::changes::Repo> },
+    ChangesFold(crate::git::changes::Fold),
+    /// Folds every folder and group (`true`) or opens them all (`false`).
+    ChangesFoldAll(bool),
+    ChangesRefresh,
+    /// A file of the list was clicked (a deleted one has nothing to open).
+    ChangesOpen { path: PathBuf, deleted: bool },
+    ChangesScrolled { y: f32, height: f32 },
+    CloseChanges,
     /// "Save As...": the active tab (or tab `id`) to a name chosen in a dialog.
     SaveActiveAs,
     SaveTabAs(TabId),

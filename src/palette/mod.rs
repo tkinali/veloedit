@@ -62,6 +62,7 @@ pub enum Command {
     OpenSettings,
     SettingsPanel,
     RefreshGit,
+    ShowGitChanges,
     Find,
     Replace,
     FindNext,
@@ -113,6 +114,7 @@ impl Command {
             Command::SettingsPanel,
             Command::OpenSettings,
             Command::RefreshGit,
+            Command::ShowGitChanges,
             Command::PickSyntax,
             Command::ConvertIndentToSpaces,
             Command::ConvertIndentToTabs,
@@ -164,6 +166,7 @@ impl Command {
             Command::OpenSettings => "Preferences: Open settings.json".into(),
             Command::SettingsPanel => "Preferences: Settings...".into(),
             Command::RefreshGit => "Git: Refresh Gutter".into(),
+            Command::ShowGitChanges => "Git: Show Changes".into(),
             Command::SetTheme(name) => {
                 let mut cs = name.chars();
                 let first = cs.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
