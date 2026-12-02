@@ -131,7 +131,9 @@ fn every_view_kind_renders() {
     scan_all(&mut app, &root);
 
     let names: Vec<_> = app.ws.rows().iter().map(|r| r.node.entry.name.clone()).collect();
-    assert!(!names.contains(&"node_modules".to_owned()), ".gitignore is honored: {names:?}");
+    assert!(names.contains(&"node_modules".to_owned()), "a folder .gitignore skips is still listed: {names:?}");
+    let ignored: Vec<_> = app.ws.rows().iter().filter(|r| r.node.entry.ignored).map(|r| r.node.entry.name.clone()).collect();
+    assert_eq!(ignored, vec!["node_modules"], "...and marked as ignored");
     assert!(names.contains(&"sub".to_owned()));
 
     open(&mut app, &root.join("hello.rs"));
@@ -3260,4 +3262,73 @@ fn a_folder_of_sites_colors_each_sites_own_changes_and_refreshes_only_the_site_t
     drop(app.update(Message::RemoveRoot(www.clone())));
     assert_eq!(app.repo.change(&www.join("a.loc/src/x.php")), None);
     assert_eq!(app.repo.git_dirs().count(), 0);
+}
+
+/// A database dump of `mib` MiB, in lines like mysqldump writes them.
+fn write_dump(path: &Path, mib: usize) {
+    use std::io::Write;
+    let line = "INSERT INTO `t` VALUES (1,'çalışma'),(2,'öğrenci');\n".repeat(200);
+    let mut f = fs::File::create(path).unwrap();
+    while f.metadata().unwrap().len() < (mib as u64) << 20 {
+        f.write_all(line.as_bytes()).unwrap();
+    }
+}
+
+#[test]
+fn a_big_sql_dump_opens_as_text_with_a_notice_and_a_small_one_without() {
+    let _turn = session_lock();
+    let dir = scratch().join("dumps");
+    fs::create_dir_all(&dir).unwrap();
+    let (big, small) = (dir.join("big.sql"), dir.join("small.sql"));
+    write_dump(&big, 17);
+    fs::write(&small, "SELECT 1;\n").unwrap();
+
+    let loaded = block_on(loader::open(big.clone())).expect("opens");
+    assert!(matches!(loaded.body, loader::Body::Text(_)), "over the old 16 MiB limit, still a text");
+    assert!(loaded.notice.as_deref().is_some_and(|n| n.starts_with("Large file (")), "{:?}", loaded.notice);
+    assert!(loaded.disk_hash != 0);
+
+    let loaded = block_on(loader::open(small)).expect("opens");
+    assert!(matches!(loaded.body, loader::Body::Text(_)) && loaded.notice.is_none());
+
+    // It is a real tab: typed into, saved back, nothing lost.
+    let mut app = booted(vec![]);
+    open(&mut app, &big);
+    let id = app.tabs.active_id().unwrap();
+    assert!(matches!(app.tabs.get(id).unwrap().doc, Doc::Text(_)));
+    drop(app.update(Message::Editor(id, Action::Insert("-- note\n".into()))));
+    update_and_run(&mut app, Message::SaveActive);
+    let written = fs::read(&big).unwrap();
+    assert!(written.starts_with(b"-- note\nINSERT INTO"), "the edit is in the file");
+    assert!(written.len() >= 17 << 20 && written.ends_with(b"\n"), "the rest is still there: {} bytes", written.len());
+}
+
+#[test]
+fn the_draft_of_a_very_large_text_is_not_rewritten_at_every_flush_but_always_on_quit() {
+    let _turn = session_lock();
+    let dir = scratch().join("dumps-draft");
+    fs::create_dir_all(&dir).unwrap();
+    let (big, small) = (dir.join("big.sql"), dir.join("small.sql"));
+    write_dump(&big, 17);
+    fs::write(&small, "SELECT 1;\n").unwrap();
+
+    let mut app = booted(vec![]);
+    open(&mut app, &small);
+    let small_id = app.tabs.active_id().unwrap();
+    open(&mut app, &big);
+    let big_id = app.tabs.active_id().unwrap();
+    let edit = |app: &mut App, id| drop(app.update(Message::Editor(id, Action::Insert("x".into()))));
+    let drafts = |s: Snapshot| s.drafts.len();
+
+    edit(&mut app, small_id);
+    edit(&mut app, big_id);
+    assert_eq!(drafts(app.capture(false)), 2, "the first flush writes both");
+
+    edit(&mut app, small_id);
+    edit(&mut app, big_id);
+    assert_eq!(drafts(app.capture(false)), 1, "a flush a moment later: the small draft only");
+    assert!(app.tabs.get(big_id).unwrap().is_dirty());
+
+    assert_eq!(drafts(app.capture(true)), 1, "quitting writes the big one too");
+    assert_eq!(drafts(app.capture(true)), 0, "and nothing is written twice");
 }

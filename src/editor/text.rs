@@ -63,6 +63,8 @@ pub struct TextDoc {
     pub saved_at: Option<std::time::Instant>,
     /// `state.version()` that was last written to the draft store.
     pub flushed_version: u64,
+    /// When that was (a very large text is written again only every so often).
+    pub flushed_at: Option<std::time::Instant>,
     /// Hash of the file as last read from / written to disk (0 = unknown).
     pub disk_hash: u64,
     /// The file changed on disk while this buffer has unsaved edits.
@@ -92,6 +94,7 @@ impl TextDoc {
             saving: false,
             saved_at: None,
             flushed_version: 0,
+            flushed_at: None,
             disk_hash,
             conflict: false,
             hl: Highlight::default(),

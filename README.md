@@ -15,7 +15,8 @@ unsaved work across restarts, and never blocks the UI on disk, git or highlighti
 ## Features
 
 - **Tabs that fit the file**: text editor, hex editor (binary files, in-place byte patching),
-  image preview. Huge files open instantly (lazy loading); files over the text limit open as hex.
+  image preview. Text files up to 256 MiB open as text (a 200 MB SQL dump takes well under a
+  second, without syntax colors); anything bigger opens in the lazy hex view.
 - **Editing**: multi-cursor (`Ctrl+Click`, `Ctrl+D`, `Ctrl+Alt+↑/↓`), find/replace with regex,
   soft wrap, bracket matching, undo/redo that never loses a step, minimap, line numbers,
   git gutter (added / modified / removed lines).

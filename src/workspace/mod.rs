@@ -99,6 +99,7 @@ impl Workspace {
             path,
             name,
             is_dir: true,
+            ignored: false,
         });
         node.expanded = expanded;
         self.roots.push(node);
@@ -144,10 +145,12 @@ impl Workspace {
     }
 
     /// Directories that are expanded *and* loaded: exactly what the sidebar
-    /// shows, hence what the watcher has to observe.
+    /// shows, hence what the watcher has to observe. Not the ones the ignore rules skip
+    /// (`node_modules`, `target`, ...): a build rewrites those all the time, and the sidebar
+    /// need not follow it. They are listed afresh whenever they are opened.
     pub fn watched_dirs(&self) -> Vec<PathBuf> {
         fn walk(n: &Node, out: &mut Vec<PathBuf>) {
-            if n.entry.is_dir && n.expanded {
+            if n.entry.is_dir && n.expanded && !n.entry.ignored {
                 if let Some(kids) = &n.children {
                     out.push(n.entry.path.clone());
                     kids.iter().for_each(|k| walk(k, out));
@@ -177,6 +180,9 @@ impl Workspace {
         else {
             return follow_up;
         };
+        // Everything inside an ignored folder is ignored too (the listing of the folder itself
+        // cannot know: the rules that skip it are not looked at from inside).
+        let inherit = node.entry.ignored;
         // Keep what the user already opened: unchanged children are reused with
         // their expansion state and loaded subtrees.
         let mut old: std::collections::HashMap<PathBuf, Node> = node
@@ -189,6 +195,10 @@ impl Workspace {
         node.children = Some(
             entries
                 .into_iter()
+                .map(|mut e| {
+                    e.ignored |= inherit;
+                    e
+                })
                 .map(|e| match old.remove(&e.path) {
                     Some(mut kept) if kept.entry.is_dir == e.is_dir => {
                         kept.entry = e;
@@ -231,7 +241,12 @@ mod tests {
             path: PathBuf::from(p),
             name: p.rsplit('/').next().unwrap().into(),
             is_dir: dir,
+            ignored: false,
         }
+    }
+
+    fn ignored(p: &str, dir: bool) -> Entry {
+        Entry { ignored: true, ..e(p, dir) }
     }
 
     #[test]
@@ -267,5 +282,33 @@ mod tests {
         let rows: Vec<_> = ws.rows().iter().map(|r| r.node.entry.name.clone()).collect();
         assert_eq!(rows, vec!["r", "a", "deep.txt", "new.txt"]);
         assert!(ws.is_loaded(Path::new("/r/a")) && !ws.is_loaded(Path::new("/r/zzz")));
+    }
+
+    #[test]
+    fn what_is_inside_an_ignored_folder_is_ignored_and_not_watched() {
+        let mut ws = Workspace::default();
+        ws.add_root("/r".into(), true);
+        ws.set_children(Path::new("/r"), vec![ignored("/r/build", true), e("/r/src", true), ignored("/r/.env", false)]);
+        assert!(ws.toggle(Path::new("/r/build")) && ws.toggle(Path::new("/r/src")));
+        // The listing of `build` itself cannot tell that it sits in an ignored folder.
+        ws.set_children(Path::new("/r/build"), vec![e("/r/build/out", true), e("/r/build/a.o", false)]);
+        ws.set_children(Path::new("/r/src"), vec![e("/r/src/main.rs", false)]);
+
+        let flags: Vec<_> = ws.rows().iter().map(|r| (r.node.entry.name.clone(), r.node.entry.ignored)).collect();
+        assert_eq!(
+            flags,
+            vec![
+                ("r".into(), false),
+                ("build".into(), true),
+                ("out".into(), true),
+                ("a.o".into(), true),
+                ("src".into(), false),
+                ("main.rs".into(), false),
+                (".env".into(), true),
+            ]
+        );
+        // Opened and shown, but not watched; the folders next to it are.
+        assert!(ws.is_expanded(Path::new("/r/build")));
+        assert_eq!(ws.watched_dirs(), vec![PathBuf::from("/r"), PathBuf::from("/r/src")]);
     }
 }
