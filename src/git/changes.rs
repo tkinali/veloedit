@@ -121,7 +121,8 @@ fn parse(dir: &Path, prefix: &str, out: &[u8]) -> Repo {
         if rel.is_empty() {
             continue;
         }
-        let path = dir.join(rel);
+        // One component at a time: git writes `/`, and on Windows the folder's own separators are `\`.
+        let path = rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
 
         let mut found: Vec<(bool, Kind)> = Vec::new(); // (staged, kind)
         match (x, y) {
@@ -428,6 +429,14 @@ mod tests {
     }
 
     #[test]
+    fn paths_are_built_one_component_at_a_time() {
+        let r = parse(Path::new("/r/src"), "src/", b" M src/deep/b.rs\0");
+        let expected: PathBuf = ["/r/src", "deep", "b.rs"].iter().collect();
+        assert_eq!(r.unstaged[0].path, expected);
+        assert_eq!(r.unstaged[0].path.components().count(), expected.components().count());
+    }
+
+    #[test]
     fn a_folder_inside_a_repository_lists_only_what_is_below_it() {
         let out = b" M src/a.rs\0 M src/deep/b.rs\0";
         let r = parse(Path::new("/r/src"), "src/", out);
@@ -475,7 +484,15 @@ mod tests {
         std::fs::write(root.join("src/deep/b.rs"), "3\n").unwrap(); // staged and changed again
 
         let got = fetch(&root).unwrap();
-        let rel = |l: &[Item]| l.iter().map(|i| format!("{}{}", i.path.strip_prefix(&root).unwrap().display(), i.kind.letter())).collect::<Vec<_>>();
+        // The path below the repository, written with `/` whatever the system's separator is.
+        let rel = |l: &[Item]| {
+            l.iter()
+                .map(|i| {
+                    let below: Vec<_> = i.path.strip_prefix(&root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+                    format!("{}{}", below.join("/"), i.kind.letter())
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(rel(&got.staged), vec!["src/deep/b.rsM", "staged.txtA"]);
         assert_eq!(rel(&got.unstaged), vec!["gone.txtD", "src/a.rsM", "src/deep/b.rsM", "new/inner/x.txtU", "new/y.txtU"]);
 
