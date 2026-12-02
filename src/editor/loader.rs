@@ -7,7 +7,7 @@ use iced::futures::executor::block_on;
 
 use super::{HexDoc, ImageDoc, text};
 use crate::{
-    detect::{self, FileKind},
+    detect::{self, FileKind, LARGE_TEXT_BYTES, TEXT_MAX_BYTES},
     fsx,
     session::{self, TabKind, TabRecord},
 };
@@ -43,7 +43,9 @@ pub async fn open(path: PathBuf) -> Result<Loaded, String> {
         FileKind::Text => match fs::read(&path).map(|b| (text::hash_bytes(&b), String::from_utf8(b))) {
             Ok((h, Ok(text))) => {
                 disk_hash = h;
-                (Body::Text(text), None)
+                let large = text.len() as u64 >= LARGE_TEXT_BYTES;
+                let notice = large.then(|| format!("Large file ({} MB) - no syntax colors or git marks", text.len() / 1_000_000));
+                (Body::Text(text), notice)
             }
             Ok((_, Err(_))) => (hex(&path)?, Some("Not valid UTF-8 - opened as hex".to_owned())),
             Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -55,7 +57,7 @@ pub async fn open(path: PathBuf) -> Result<Loaded, String> {
         FileKind::Binary => {
             let notice = det
                 .text_too_large
-                .then(|| "Text file over 16 MiB - opened as hex".to_owned());
+                .then(|| format!("Text file over {} MiB - opened as hex", TEXT_MAX_BYTES >> 20));
             (hex(&path)?, notice)
         }
     };

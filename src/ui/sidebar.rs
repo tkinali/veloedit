@@ -123,7 +123,14 @@ fn tree_row<'a>(c: C, r: &Row<'a>, change: Option<Change>, active: Option<&Path>
     };
     // Changed since the last commit: yellow (edited), green (new), red (conflict).
     let tint = change.map(|ch| change_color(c, ch));
-    let color = tint.unwrap_or(if entry.is_dir { c.text_bright } else { c.text });
+    // Left out by .gitignore: shown, but dimmed.
+    let color = tint.unwrap_or(if entry.ignored {
+        c.dim
+    } else if entry.is_dir {
+        c.text_bright
+    } else {
+        c.text
+    });
 
     let mut label = row![space().width(r.depth as f32 * 12.0 + 4.0), text(arrow).size(10).width(12).color(c.dim)];
     if !entry.is_dir {

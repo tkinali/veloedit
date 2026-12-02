@@ -14,8 +14,15 @@ use std::{
 pub const SNIFF_LEN: usize = 8 * 1024;
 
 /// Text files larger than this are opened in the (lazy) hex view instead, so a
-/// stray 2 GB log file can never freeze the UI.
-pub const TEXT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// stray 2 GB log file can never freeze the UI or fill the memory. A text is held about twice
+/// while it loads (the bytes read and the buffer built from them) and once more whenever it
+/// is copied (saving, drafts, find). Measured with a 203 MB SQL dump: it opens in about 0.4 s
+/// and takes about 240 MB; these dumps are an everyday file, so the limit leaves room for them.
+pub const TEXT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// From this size on a text file opens with a notice that it is large (no syntax colors or
+/// git marks, drafts written less often).
+pub const LARGE_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormat {
@@ -149,6 +156,35 @@ fn looks_like_text(head: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_database_dump_is_text_up_to_the_limit_and_hex_beyond_it() {
+        use std::{fs, io::Write};
+        let dir = std::env::temp_dir().join(format!("veloedit-detect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let line = "INSERT INTO `t` VALUES (1,'çalışma');\n".repeat(300); // 11 KB: more than the sniff window
+
+        let dump = dir.join("dump.sql");
+        let mut f = fs::File::create(&dump).unwrap();
+        while f.metadata().unwrap().len() < LARGE_TEXT_BYTES + 1 {
+            f.write_all(line.as_bytes()).unwrap();
+        }
+        let d = detect(&dump).unwrap();
+        assert_eq!((d.kind, d.text_too_large), (FileKind::Text, false), "17 MiB of SQL is a text");
+
+        // Sparse: text at the start, holes after it, a byte over the limit.
+        let over = dir.join("over.sql");
+        let mut f = fs::File::create(&over).unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+        f.set_len(TEXT_MAX_BYTES + 1).unwrap();
+        let d = detect(&over).unwrap();
+        assert_eq!((d.kind, d.text_too_large), (FileKind::Binary, true), "over the limit it is the hex view");
+        f.set_len(TEXT_MAX_BYTES).unwrap();
+        // (the holes are NULs, but only the first 8 KiB are looked at)
+        assert_eq!(detect(&over).unwrap().kind, FileKind::Text, "exactly at the limit it is still a text");
+        fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn plain_text_and_empty() {

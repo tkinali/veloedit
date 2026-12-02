@@ -43,6 +43,11 @@ use crate::{
 
 /// How often unsaved work / session state is flushed after a change.
 const FLUSH_EVERY: Duration = Duration::from_millis(1500);
+/// A text this large is copied for its draft on the UI thread (about 0.15 s for 200 MB), so while
+/// it is being edited its draft is written once in this time instead of at every flush. Quitting
+/// always writes it.
+const BIG_DRAFT_BYTES: usize = 16 * 1024 * 1024;
+const BIG_DRAFT_EVERY: Duration = Duration::from_secs(20);
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -2903,7 +2908,7 @@ impl App {
             return Task::none();
         }
         self.session_dirty = false;
-        let snapshot = self.snapshot();
+        let snapshot = self.capture(false);
         Task::perform(
             async move {
                 if let Err(e) = snapshot.write().await {
@@ -2914,8 +2919,14 @@ impl App {
         )
     }
 
-    /// Captures state; only drafts edited since the last flush are re-read.
+    /// Captures everything, the drafts of very large texts included.
     fn snapshot(&mut self) -> Snapshot {
+        self.capture(true)
+    }
+
+    /// Captures state; only drafts edited since the last flush are re-read. With `all` false a
+    /// very large text keeps its older draft until [`BIG_DRAFT_EVERY`] has passed.
+    fn capture(&mut self, all: bool) -> Snapshot {
         let mut drafts = Vec::new();
         let mut records = Vec::new();
         for tab in self.tabs.iter_mut() {
@@ -2923,9 +2934,12 @@ impl App {
                 Doc::Text(doc) => {
                     let draft = (doc.dirty() || tab.path.is_none()).then(|| {
                         let name = session::draft_name(tab.id);
-                        if doc.version() != doc.flushed_version {
+                        let big = doc.state.len_bytes() > BIG_DRAFT_BYTES;
+                        let due = all || !big || doc.flushed_at.is_none_or(|t| t.elapsed() >= BIG_DRAFT_EVERY);
+                        if doc.version() != doc.flushed_version && due {
                             drafts.push((name.clone(), doc.text()));
                             doc.flushed_version = doc.version();
+                            doc.flushed_at = Some(Instant::now());
                         }
                         name
                     });

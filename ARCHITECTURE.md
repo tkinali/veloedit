@@ -17,7 +17,7 @@ Durum: **M1** (iskelet), **M2** (watcher, Ctrl+P, komut paleti, tree-sitter, tem
 | Sözdizimi | `tree-sitter` 0.27 + 25 gramer (PHP, Ruby, Java, Lua, Markdown, XML, SCSS, Make, CMake, INI, Diff dahil) + tablo tabanlı yedek lexer (Kotlin, Swift, C++, C#, SQL, Dart, Scala, Perl, R, Haskell, Zig, Elixir, Julia, Groovy, PowerShell, LaTeX, Dockerfile, ... ) | Artımlı ayrıştırma; her dilin kendi `highlights.scm`'i. Gramersiz diller 0 bayt maliyetle `syntax/lexer.rs` tablosundan. |
 | Fuzzy arama | `nucleo-matcher` | Helix/Zed'in kullandığı hızlı, akıllı-büyük/küçük harf eşleştirici. |
 | Disk izleme | `notify` 8 (inotify) | Yalnızca görünen dizinler, özyinelemesiz. |
-| Dosya ağacı/dizin | `ignore` | `.gitignore`'a saygılı. |
+| Dosya ağacı/dizin | `ignore` | `.gitignore`'ın saydığı girdileri işaretler: yan çubukta soluk görünür, Ctrl+P ve arama onları atlar. |
 | Görsel | `image` (png/jpeg/webp/gif/bmp/ico) | Worker'da decode + tek seferlik küçültme. |
 | Diyalog | `rfd` (xdg-portal) | GTK'ya bağlanmadan yerel diyalog. |
 | Kalıcılık | `serde_json` + XDG dizinleri | Basit, atomik yazım. |
@@ -261,7 +261,7 @@ Site ve README için yaklaşık 100 saniyelik, sessiz ya da müzikli, İngilizce
 | Çoklu imleçte Alt+tık değil Ctrl+tık (Alt+sürükle çoğu pencere yöneticisinde pencereyi taşır); sütun/blok seçimi yok | — | M6 |
 | IME (CJK önizleme) ve X11 birincil seçim (orta tık yapıştır) yok | — | M6 |
 | Parantez eşleştirme string/yorumları ayırt etmez | basit tarama | tree-sitter ağacından |
-| Renklendirme/git/bul için `text()` O(n) kopyası UI thread'de (2 MiB üstü renklendirme/git atlanır; bul 16 MB'a kadar çalışır) | rope'tan artımlı okuma henüz yok | düzenleme geçmişinden `InputEdit` üretmek |
+| Renklendirme/git/bul için `text()` O(n) kopyası UI thread'de (2 MiB üstü renklendirme/git atlanır; metin sınırı 256 MiB: 203 MB'lık bir SQL dökümünde kopya ≈ 0,15 sn; çok büyük metnin taslağı düzenlerken en çok 20 sn'de bir yazılır, çıkışta her zaman) | rope'tan artımlı okuma henüz yok | düzenleme geçmişinden `InputEdit` üretmek |
 | Yatay kaydırma üst sınırı (en geniş satır) düzenlemeden sonraki ilk yatay kaydırmada O(satır) hesaplanır; yatay çubuk yalnızca gösterge | pahalı | artımlı en-geniş-satır |
 | Eşleşen karakterler palette vurgulanmıyor; Ctrl+P dizini yalnız FS olayında bayatlıyor | basitlik | `Pattern::indices` |
 | Harici değişiklikte imleç korunmuyor (içerik sıfırlanıyor, kaydırma korunur) | `reset` | — |
